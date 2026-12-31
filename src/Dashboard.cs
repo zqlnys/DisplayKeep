@@ -18,7 +18,7 @@ using Microsoft.Win32;
 using Forms=System.Windows.Forms;
 
 namespace DisplayKeep {
-internal sealed class Dashboard {
+internal sealed partial class Dashboard {
     internal readonly Window Panel;
     internal Trigger tray;
     readonly DispatcherTimer timer=new DispatcherTimer();
@@ -55,7 +55,7 @@ internal sealed class Dashboard {
             var view=new Dashboard();
             application.MainWindow=view.Panel;
             application.SessionEnding+=delegate{view.quitting=true;};
-            using(var host=new Trigger(view.Show,view.Quit)) {
+            using(var host=new Trigger(view.Show,view.Quit,delegate{view.Show(false,true);view.Go(3);})) {
                 view.tray=host;
                 view.timer.Start();
                 if(!hidden)view.Show(false,false);
@@ -78,7 +78,7 @@ internal sealed class Dashboard {
         Panel.StateChanged+=delegate{if(Panel.WindowState==WindowState.Minimized){Panel.Hide();Panel.WindowState=WindowState.Normal;}};
         Panel.Activated+=delegate{Refresh(true);};
         Panel.PreviewKeyDown+=(s,e)=>{
-            if(e.Key==Key.Escape && !Modes.IsDropDownOpen) {if(page!=0)Go(0);else Panel.Hide(); e.Handled=true;}
+            if(e.Key==Key.Escape && !Modes.IsDropDownOpen && !Providers.IsDropDownOpen) {if(page!=0)Go(0);else Panel.Hide(); e.Handled=true;}
             else if(e.Key==Key.F5){Refresh(true);e.Handled=true;}
             else if(e.Key==Key.F1){Go(2);e.Handled=true;}
             else if(e.Key==Key.L&&Keyboard.Modifiers==ModifierKeys.Control){Go(1);e.Handled=true;}
@@ -99,6 +99,8 @@ internal sealed class Dashboard {
         Btn("Driver").Click+=delegate{Device();};
         Btn("Settings").Click+=delegate{Open("ms-settings:display",null);};
         Btn("Choose").Click+=delegate{Choose();};
+        Btn("ConsolePermission").Click+=async delegate{await SetupConsole(false);};
+        BindSharing();
         Switch("Login").Click+=delegate{
             try{Trigger.Startup=Switch("Login").IsChecked==true;}
             catch(Exception ex){Error(Why(ex));}Refresh(true);
@@ -107,10 +109,10 @@ internal sealed class Dashboard {
             try{App.ScreenOn=Switch("KeepDisplay").IsChecked==true;}
             catch(Exception ex){Error(Why(ex));}Refresh(true);
         };
-        Switch("ReturnDesktop").Click+=delegate{
+        Switch("ReturnDesktop").Click+=async delegate{
             try {
                 bool on=Switch("ReturnDesktop").IsChecked==true;
-                if(on && !Confirm("远程断开后，把你的桌面自动交回本机？\n\n交回成功后，在电脑旁的人可以直接查看文件、操作你的账户。仅建议在私人、安全的场所开启。\n\n只处理新断开的未锁屏远程桌面。要临时保留锁屏，请先按 Win + L 再断开。")){
+                if(on && !await SetupConsole(true)){
                     Refresh(true);return;
                 }
                 App.AutoReturn=on;
@@ -123,6 +125,54 @@ internal sealed class Dashboard {
         timer.Tick+=delegate{
             if(Panel.IsVisible)Refresh(++ticks%12==0);
         };
+    }
+    bool changingAccess;
+    async Task<bool> SetupConsole(bool switching) {
+        if(changingAccess)return false;
+        changingAccess=true;
+        Btn("ConsolePermission").IsEnabled=false;
+        Switch("ReturnDesktop").IsEnabled=false;
+        try {
+            var right=await Task.Run(()=>ConsoleAccess.Inspect());
+            bool remove=!switching && right==ConsoleRight.Managed;
+            string note="交回成功后，电脑旁的人可以直接使用你的账户。网络中断也可能触发。只在安全的环境开启。";
+            if(right==ConsoleRight.Available || (right==ConsoleRight.Managed && switching)) {
+                if(switching)return Confirm("开启远程断开后保持本机解锁？\n\n"+note);
+                MessageBox.Show(Panel,"当前账户已有权限，助手不会更改系统原有授权。",App.Title);
+                return true;
+            }
+            if(right!=ConsoleRight.Missing && !remove){
+                Error(right==ConsoleRight.Denied?"管理员已限制该权限，助手会保留原设置。":"未能读取控制台授权，请检查 Windows 远程桌面服务。");return false;
+            }
+            string account=System.Security.Principal.WindowsIdentity.GetCurrent().Name;
+            string message=remove?"撤销助手为 "+account+" 添加的控制台断开权限？\n\n自动交回将同时关闭。不会改变系统其他权限。":
+                (switching?"开启自动交回并进行一次管理员授权？":"为当前账户进行一次管理员授权？")+
+                "\n\n"+note+"\n\n只给 "+account+" 增加本机控制台的「断开连接」权限。同账户的其他程序也可以使用它，助手退出后仍生效。可在「使用说明」里撤销。不会修改 UAC 或管理员组。";
+            if(!Confirm(message))return false;
+            var request=new ProcessStartInfo(App.Exe,remove?"--revoke-console":"--authorize-console"){
+                UseShellExecute=true,Verb="runas",WorkingDirectory=Environment.SystemDirectory};
+            int result=await Task.Run(delegate{using(var p=Process.Start(request)){p.WaitForExit();return p.ExitCode;}});
+            var verified=await Task.Run(()=>ConsoleAccess.Inspect());
+            if(result!=0 || (remove?verified==ConsoleRight.Managed:verified!=ConsoleRight.Managed)){
+                App.Log("控制台权限 · Windows 未确认操作成功。");return false;
+            }
+            if(remove) {App.AutoReturn=false;if(tray!=null)tray.Return.Enable(false);}
+            if(!remove && !switching && App.AutoReturn && tray!=null && !tray.Return.PreservePower)
+                tray.Return.Enable(true);
+            App.Log(remove?"控制台权限 · 已撤销助手添加的授权并关闭自动交回。":"控制台权限 · 已写入本机授权。下次远程断开时将单独核实交回结果。");
+            return !remove;
+        }catch(System.ComponentModel.Win32Exception ex){
+            if(ex.NativeErrorCode==1223)App.Log("已取消控制台授权。");else Error(Why(ex));
+            return false;
+        }catch(Exception ex){Error(Why(ex));return false;}
+        finally{
+            changingAccess=false;Btn("ConsolePermission").IsEnabled=true;Switch("ReturnDesktop").IsEnabled=true;
+            if(page==2)UpdatePermissionLabel();Refresh(true);
+        }
+    }
+    async void UpdatePermissionLabel(){
+        var status=await Task.Run(()=>ConsoleAccess.Inspect());
+        Btn("ConsolePermission").Content=status==ConsoleRight.Managed?"撤销本机授权":status==ConsoleRight.Available?"查看已有权限":"首次授权";
     }
     internal void ApplyTheme(bool? forced) {
         bool dark=forced??Convert.ToInt32(Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","AppsUseLightTheme",1)??1)==0;
@@ -143,9 +193,9 @@ internal sealed class Dashboard {
             var source=HwndSource.FromHwnd(new WindowInteropHelper(Panel).EnsureHandle());
             var mat=source.CompositionTarget.TransformFromDevice;
             var rect=Rect.Transform(new Rect(area.X,area.Y,area.Width,area.Height),mat);
-            double scale=Math.Min(1,Math.Min((rect.Width-18)/442,(rect.Height-18)/522));
+            double scale=Math.Min(1,Math.Min((rect.Width-18)/442,(rect.Height-18)/584));
             Get<Border>("Shell").LayoutTransform=new ScaleTransform(scale,scale);
-            Panel.Width=442*scale;Panel.Height=522*scale;
+            Panel.Width=442*scale;Panel.Height=584*scale;
             Panel.WindowStartupLocation=WindowStartupLocation.Manual;
             Panel.Left=fromTray ? rect.Right-Panel.Width-9:rect.Left+(rect.Width-Panel.Width)/2;
             Panel.Top=fromTray ? rect.Bottom-Panel.Height-9:rect.Top+(rect.Height-Panel.Height)/2;
@@ -155,20 +205,24 @@ internal sealed class Dashboard {
         Go(log?1:0);Panel.Activate();Panel.Focus();
     }
     void Quit(){
-        if(installing){Error("请等 Windows 完成显示器操作再退出。");return;}
+        if(installing || changingAccess){Error("请等 Windows 完成操作后再退出。");return;}
         quitting=true;timer.Stop();Application.Current.Shutdown();
     }
     void Go(int next) {
         page=next;
-        foreach(string n in new[]{"Home","Records","Guide"})Get<Grid>(n).Visibility=Visibility.Collapsed;
-        Get<Grid>(new[]{"Home","Records","Guide"}[page]).Visibility=Visibility.Visible;
-        Text("PageTitle").Text=new[]{App.Title,"运行记录","使用说明"}[page];
+        string[] pages={"Home","Records","Guide","SharePage"};
+        foreach(string n in pages)Get<Grid>(n).Visibility=Visibility.Collapsed;
+        Get<Grid>(pages[page]).Visibility=Visibility.Visible;
+        Text("PageTitle").Text=new[]{App.Title,"运行记录","使用说明","共享本机桌面"}[page];
         Btn("Back").Visibility=page==0?Visibility.Collapsed:Visibility.Visible;
         foreach(string name in new[]{"Help","GoLog"}) {
             bool selected=(name=="Help"?2:1)==page;
             Btn(name).SetResourceReference(Control.BackgroundProperty,selected?"Down":"Band");
         }
         if(page==1)Get<ScrollViewer>("LogScroll").ScrollToTop();
+        if(page==2)UpdatePermissionLabel();
+        if(page==3)EnterSharing();
+        else ForgetAddress();
         Refresh(true);
     }
     internal void Refresh(bool full){
@@ -178,13 +232,24 @@ internal sealed class Dashboard {
         bool requested=App.AutoReturn,local=returning!=null && returning.LocalOpen;
         bool waiting=returning!=null && returning.Waiting;
         string warning=returning==null?null:!tray.Registered?"会话通知不可用，暂时只防休眠":returning.Warning;
-        string headline=waiting?"正在交回本机":local?"本机桌面已解锁":held?"正在保持唤醒":failed?"唤醒请求失败":state==4?"正在启动保活":"正在监听远程桌面";
+        bool armed=returning!=null && returning.Ready && tray.Registered;
+        string headline=waiting?"正在交回本机":local?"本机桌面已解锁":held?"正在保持唤醒":failed?"唤醒请求失败":state==4?"正在启动保活":
+            armed?(warning==null?"已就绪，等待断开":"上次未能交回本机"):"正在监听远程桌面";
         string detail=waiting?"正在核实本机桌面状态":local?(held?"正在保活，远程重连后自动结束":"已交回本机，按 Win + L 可锁屏"):
             held?(requested?(warning!=null?"交回未完成，继续防休眠":"当前仅保活，下一次断开时交回"):"远程桌面已断开，重连后自动结束"):
-            failed?"将自动重试，可查看运行记录":state==4?"正在运行 不休眠.cmd":state==0?(requested?"断开后自动交回本机并保活":"断开后自动运行 不休眠.cmd"):"正在检测连接状态";
+            failed?"将自动重试，可查看运行记录":state==4?"正在运行 不休眠.cmd":
+            armed && warning!=null?"已恢复监听，下次断开时再尝试":
+            state==0?(requested && tray!=null && tray.Registered?"远程断开后保活并尝试交回本机":"断开后自动运行 不休眠.cmd"):"正在检测连接状态";
         Text("ReturnNote").Text=!requested?"关闭时仅防休眠，保留 Windows 锁屏":warning??"交回后，电脑旁的人可以直接操作桌面";
         Switch("ReturnDesktop").IsChecked=requested;
         TimeSpan span=held&&tray!=null&&tray.Since!=DateTime.MinValue?DateTime.UtcNow-tray.Since:TimeSpan.Zero;
+        bool sharing=tray!=null && tray.Sharing.Active;
+        if(sharing) {
+            headline="共享保活中";detail="本机和屏幕保持唤醒";
+            held=true;span=DateTime.UtcNow-tray.Sharing.Since;
+        }
+        Text("ShareNote").Text=sharing?"保活已开启，点击管理":"手机、平板或 Mac 连接同一桌面";
+        if(page==3)RefreshSharing();
         RenderStatus(held,headline,detail,span);
         if(full) {
             if(!installing)ReadDevice();
@@ -214,7 +279,7 @@ internal sealed class Dashboard {
             Text("DriverLabel").Text=!installed?"安装虚拟屏":own?"移除虚拟屏":"已安装";
             Btn("Driver").IsEnabled=!installed||own;
             Btn("Driver").ToolTip=d.Summary+"。安装和移除驱动需要管理员权限。";
-            Text("DriverInfo").Text="DisplayKeep 2.1\nVirtual Display Driver 26.12.3   "+d.Summary;
+            Text("DriverInfo").Text="DisplayKeep 2.3.0\nVirtual Display Driver 26.12.3   "+d.Summary;
         }catch(Exception ex){
             Btn("Driver").IsEnabled=false;Text("DriverLabel").Text="检测失败";
             Btn("Driver").ToolTip=Why(ex);Text("DriverInfo").Text=Why(ex);

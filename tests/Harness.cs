@@ -34,7 +34,7 @@ class Harness {
         root.SetValue(System.Windows.Documents.TextElement.FontSizeProperty,w.FontSize);
         root.SetValue(System.Windows.Documents.TextElement.ForegroundProperty,w.Foreground);
         root.UseLayoutRounding=true;TextOptions.SetTextFormattingMode(root,TextFormattingMode.Display);
-        root.Measure(new Size(442,522));root.Arrange(new Rect(0,0,442,522));root.UpdateLayout();Wait(80);
+        root.Measure(new Size(w.Width,w.Height));root.Arrange(new Rect(0,0,w.Width,w.Height));root.UpdateLayout();Wait(80);
         root.InvalidateVisual();root.UpdateLayout();
         Proof.Render(root,(int)w.Width,(int)w.Height,file+".png");
         w.Content=root;
@@ -51,6 +51,16 @@ class Harness {
         }
         if(start!=3 || extra!=3 || (bool)c.GetField("Away",inst).GetValue(v))throw new Exception("Repeat event");
         Console.WriteLine("PASS three disconnect cycles with repeated and uncertain states");
+        var notify=c.GetMethod("Notice",inst);
+        var power=c.GetMethod("PowerState",inst);
+        notify.Invoke(v,new object[]{2});
+        notify.Invoke(v,new object[]{7});
+        if((int)power.Invoke(v,new object[]{4})!=0)throw new Exception("Console departure ran a hook");
+        notify.Invoke(v,new object[]{3});
+        if((int)power.Invoke(v,new object[]{0})!=0)throw new Exception("Remote attach ran a hook");
+        notify.Invoke(v,new object[]{4});
+        if((int)power.Invoke(v,new object[]{4})!=4)throw new Exception("Real disconnect suppressed");
+        Console.WriteLine("PASS console to RDP transition does not count as remote departure");
     }
     static void CheckAssets(Assembly a){
         string[] resources={"Panel.xaml","AwakeCmd","VddLicense","app.ico","live.ico","app.png","live.png",
@@ -62,6 +72,39 @@ class Harness {
         }
         Console.WriteLine("PASS embedded resources, driver hashes and three display profiles");
     }
+    static void CheckPermissionEdit(Assembly a){
+        // Exercise descriptor transforms in memory. No OS security write in tests.
+        var f=a.GetType("DisplayKeep.ConsoleAccess").GetMethod("Edit",stat);
+        var sid=new System.Security.Principal.SecurityIdentifier("S-1-5-21-1-2-3-1001");
+        const string original="O:SYG:SYD:(A;;CC;;;IU)(A;;0xf03bf;;;SY)(A;;CCWPCR;;;RD)S:NO_ACCESS_CONTROL";
+        string updated=(string)f.Invoke(null,new object[]{original,sid,true});
+        var sd=new System.Security.AccessControl.RawSecurityDescriptor(updated);
+        var acl=sd.DiscretionaryAcl;
+        var addition=(System.Security.AccessControl.CommonAce)acl[acl.Count-1];
+        if(acl.Count!=4 || addition.SecurityIdentifier!=sid || addition.AccessMask!=512 ||
+           addition.AceType!=System.Security.AccessControl.AceType.AccessAllowed)
+            throw new Exception("Authorization is not scoped to one account and one right.");
+        string restored=(string)f.Invoke(null,new object[]{updated,sid,false});
+        if(restored!=original)throw new Exception("Revoke changed an existing entry.");
+        const string audit="S:(AU;FA;CCWPCR;;;WD)";
+        string audited=original.Replace("S:NO_ACCESS_CONTROL",audit);
+        string withRule=(string)f.Invoke(null,new object[]{audited,sid,true});
+        if(!withRule.EndsWith(audit,StringComparison.Ordinal) ||
+           (string)f.Invoke(null,new object[]{withRule,sid,false})!=audited)
+            throw new Exception("System audit rules changed.");
+        bool refused=false;
+        try{f.Invoke(null,new object[]{updated,sid,true});}
+        catch(TargetInvocationException e){refused=e.InnerException is InvalidOperationException;}
+        if(!refused)throw new Exception("Duplicate grant.");
+        string custom=original.Replace("S:NO_ACCESS_CONTROL","(A;;CC;;;"+sid.Value+")S:NO_ACCESS_CONTROL");
+        foreach(bool add in new[]{false,true}){
+            refused=false;
+            try{f.Invoke(null,new object[]{custom,sid,add});}
+            catch(TargetInvocationException e){refused=e.InnerException is InvalidOperationException;}
+            if(!refused)throw new Exception("Unexpected change to a third-party rule.");
+        }
+        Console.WriteLine("PASS scoped permission, rollback, audit preservation, duplicate and custom rules (in memory)");
+    }
     [STAThread]static int Main(string[] args){
       try {
         var ass=Assembly.LoadFrom(Path.GetFullPath("DisplayKeep.exe"));
@@ -72,7 +115,24 @@ class Harness {
             if(x.SelectSingleNode("//resolution/width").InnerText!=width.ToString()||x.SelectNodes("//resolution").Count!=1)throw new Exception("Invalid mode");
         }
         CheckAssets(ass);
+        CheckPermissionEdit(ass);
         CheckCycles(ass);
+        var client=ass.GetType("DisplayKeep.SharingClient");
+        var parse=client.GetMethod("ParseId",stat);
+        if((string)parse.Invoke(null,new object[]{" 123 456 789\r\n"})!="123456789")throw new Exception("ID format");
+        foreach(var value in new[]{"","my alias","0123","123456\nOther","123456789012345","１２３４５６７８９"}){
+            if(parse.Invoke(null,new object[]{value})!=null)throw new Exception("Non-numeric ID accepted");
+        }
+        var validate=client.GetMethod("Validate",stat);
+        foreach(string value in new[]{@"\\invalid\example.exe",Path.GetFullPath("DisplayKeep.exe"),@"C:\client.cmd","client.exe"}){
+            bool rejected=false;
+            try{validate.Invoke(null,new object[]{value,false});}catch(TargetInvocationException e){rejected=e.InnerException is IOException;}
+            if(!rejected)throw new Exception("Client path must be rejected");
+        }
+        bool untrusted=false;
+        try{validate.Invoke(null,new object[]{Path.GetFullPath("Harness.exe"),true});}catch(TargetInvocationException e){untrusted=e.InnerException is InvalidOperationException;}
+        if(!untrusted)throw new Exception("Unsigned executable accepted as vendor client");
+        Console.WriteLine("PASS direct client ID, path restrictions and publisher rejection");
         if(args.Length==1 && args[0]=="--headless")return 0;
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
@@ -84,8 +144,43 @@ class Harness {
         Call("ApplyTheme",false);
         Obj<ToggleButton>("ReturnDesktop").IsChecked=true;
         Obj<TextBlock>("ReturnNote").Text="交回后，电脑旁的人可以直接操作桌面";
-        Call("RenderStatus",false,"正在监听远程桌面","断开后自动交回本机并保活",TimeSpan.Zero);
+        Call("RenderStatus",false,"已就绪，等待断开","远程断开后保活并尝试交回本机",TimeSpan.Zero);
         Snapshot("ready");
+        Click("OpenShare");
+        if(Obj<Grid>("SharePage").Visibility!=Visibility.Visible)throw new Exception("Sharing navigation failed");
+        var kind=ass.GetType("DisplayKeep.DesktopKind");
+        var providers=Obj<ComboBox>("ShareProvider");
+        providers.SelectedIndex=0;
+        Call("RenderSharing",Enum.Parse(kind,"Remote"),false);
+        if(Obj<Button>("LocalToggle").IsEnabled|| (Obj<Button>("StartClient").IsEnabled &&
+           !Obj<Button>("StartClient").Content.ToString().Contains("官网")))throw new Exception("RDP sharing guard failed");
+        Call("RenderSharing",Enum.Parse(kind,"Local"),false);
+        Obj<TextBlock>("ClientFile").Text="AnyDesk.exe";
+        Obj<Button>("StartClient").Content="打开 AnyDesk 并保活";
+        Obj<Button>("ShareWeb").Visibility=Visibility.Visible;
+        Obj<Button>("ClientId").Visibility=Visibility.Visible;
+        Obj<Button>("StartClient").IsEnabled=true;
+        Obj<Button>("ClientId").IsEnabled=true;
+        Obj<Button>("UnlinkClient").Visibility=Visibility.Collapsed;
+        Obj<TextBlock>("IdlePolicy").Text="";
+        Snapshot("sharing");
+        providers.SelectedIndex=1;
+        Call("RenderSharing",Enum.Parse(kind,"Local"),true);
+        if(Obj<Button>("ClientId").Visibility!=Visibility.Collapsed || (string)Obj<Button>("LocalToggle").Content!="停止保活")
+            throw new Exception("Generic sharing controls");
+        Call("ApplyTheme",true);
+        Obj<TextBlock>("ClientFile").Text="可选，关联常用远控程序";
+        Obj<Button>("StartClient").Visibility=Visibility.Collapsed;
+        Obj<Button>("StartClient").IsEnabled=false;
+        Obj<Button>("UnlinkClient").Visibility=Visibility.Collapsed;
+        Obj<TextBlock>("IdlePolicy").Text="";
+        Snapshot("generic");
+        providers.SelectedIndex=2;
+        Call("RenderSharing",Enum.Parse(kind,"Local"),false);
+        if(Obj<Grid>("FileRow").Visibility!=Visibility.Collapsed || !Obj<Button>("StartClient").IsEnabled)
+            throw new Exception("Quick Assist controls");
+        Call("ApplyTheme",false);Click("Back");
+        Console.WriteLine("PASS direct UI, RDP guard, generic mode and Quick Assist (no connection)");
         Call("RenderStatus",true,"本机桌面已解锁","正在保活，远程重连后自动结束",new TimeSpan(0,6,53));
         Snapshot("awake");
         Call("ApplyTheme",true);Snapshot("dark");

@@ -13,8 +13,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("DisplayKeep · 远程显示助手")]
 [assembly: AssemblyDescription("在 Windows 远程桌面断开时自动请求系统和显示器保持唤醒")]
-[assembly: AssemblyVersion("2.1.0.0")]
-[assembly: AssemblyFileVersion("2.1.0.0")]
+[assembly: AssemblyVersion("2.3.0.0")]
+[assembly: AssemblyFileVersion("2.3.0.0")]
 
 namespace DisplayKeep {
 internal static class App {
@@ -71,12 +71,12 @@ internal static class App {
     }
     // Use the caller's interactive session only. Never run CMD as an administrator or service.
     internal static void NeedUser() {
-        if (Admin || Session==0) throw new InvalidOperationException("请关闭管理员窗口，用日常账户直接打开远程显示助手。只有安装或移除显示器需要管理员权限。");
+        if (Admin || Session==0) throw new InvalidOperationException("请使用日常账户打开托盘。只有配置控制台权限和更改虚拟屏需要管理员确认。");
     }
     [DllImport("wtsapi32.dll",SetLastError=true,CharSet=CharSet.Unicode)]
     static extern bool WTSQuerySessionInformation(IntPtr server,int session,int info,out IntPtr buffer,out int length);
     [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr p);
-    [DllImport("kernel32.dll",SetLastError=true)] static extern uint SetThreadExecutionState(uint flags);
+    [DllImport("kernel32.dll",SetLastError=true)] internal static extern uint SetThreadExecutionState(uint flags);
     internal static int State() {
         IntPtr p; int bytes;
         if (!WTSQuerySessionInformation(IntPtr.Zero,Session,8,out p,out bytes)) return -1;
@@ -211,8 +211,10 @@ internal static class App {
     static int Main(string[] args) {
         string command=args.Length==0 ? "--panel" : args[0];
         bool driver=command=="--add-display"||command=="--remove-display";
+        bool setup=command=="--authorize-console"||command=="--revoke-console";
         try {
             if (driver) return MonitorDriver.Manage(command=="--add-display");
+            if (setup && args.Length==1) return ConsoleAccess.Manage(command=="--authorize-console");
             switch (command) {
                 case "--test": return Dispatch(true);
                 case "--hold": return Hold();
@@ -224,14 +226,18 @@ internal static class App {
                     Console.WriteLine("SESSION={0} STATE={1} ADMIN={2} HELD={3}",Session,State(),Admin,Held);
                     Console.WriteLine("TRAY={0} ICON={1} WTS={2} STARTUP={3}",HasEvent("show"),HasEvent("icon"),HasEvent("wts"),Trigger.Startup);
                     Console.WriteLine("RETURN_ENABLED={0} RETURN_CONFIRMED={1} ON_CONSOLE={2}",AutoReturn,HasEvent("v2.returned"),new WindowsDesktop().Local);
+                    var sample=new WindowsDesktop().Own();
+                    Console.WriteLine("RDP_READY={0} PROTOCOL={1} LOCK_FLAG={2}",HasEvent("v2.ready"),sample==null?-1:sample.Protocol,sample==null?-1:sample.Lock);
+                    Console.WriteLine("CONSOLE_PERMISSION="+ConsoleAccess.Inspect());
+                    Console.WriteLine("DIRECT_AWAKE={0} LOCAL_DESKTOP={1}",HasEvent(DesktopSharing.Marker),DesktopSharing.Read(new WindowsDesktop()));
                     Console.WriteLine("DISPLAY="+MonitorDriver.Describe());
                     MonitorDriver.Verify(); Console.WriteLine("DRIVER_PAYLOAD=OK"); return 0;
                 default: return 2;
             }
         } catch (Exception e) {
             string message=e.GetBaseException().Message+"  (0x"+e.HResult.ToString("X8")+")";
-            if (!driver) Log("操作失败 · "+message);
-            if (command=="--panel"||driver) MessageBox.Show(message,Title,MessageBoxButtons.OK,MessageBoxIcon.Error);
+            if (!driver && !setup) Log("操作失败 · "+message);
+            if (command=="--panel"||driver||setup) MessageBox.Show(message,Title,MessageBoxButtons.OK,MessageBoxIcon.Error);
             return 1;
         }
     }

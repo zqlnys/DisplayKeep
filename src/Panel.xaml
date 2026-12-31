@@ -1,6 +1,6 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Title="远程显示助手" Width="442" Height="522" WindowStyle="None" ResizeMode="NoResize"
+ Title="远程显示助手" Width="442" Height="584" WindowStyle="None" ResizeMode="NoResize"
  WindowStartupLocation="CenterScreen" Background="{DynamicResource Paper}" Foreground="{DynamicResource Ink}"
  UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType"
  FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" Language="zh-CN">
@@ -147,6 +147,17 @@
      </Grid>
     </Border>
     <StackPanel Grid.Row="1" Margin="23,9,23,0">
+     <Button x:Name="OpenShare" Height="60" Style="{StaticResource Flat}" Margin="-9,0" Padding="0" ToolTip="直接共享当前本机桌面" AutomationProperties.Name="共享本机桌面">
+      <Grid Width="394">
+       <TextBlock Style="{StaticResource RowIcon}" Text="&#xE72D;"/>
+       <StackPanel Margin="33,0,30,0" VerticalAlignment="Center">
+        <TextBlock FontSize="14" Text="共享本机桌面"/>
+        <TextBlock x:Name="ShareNote" Text="手机、平板或 Mac 连接同一桌面" Foreground="{DynamicResource Sub}" FontSize="12" Margin="0,4,0,0"/>
+       </StackPanel>
+       <TextBlock Style="{StaticResource Glyph}" Text="&#xE76C;" FontSize="12" HorizontalAlignment="Right" Margin="0,0,3,0" Foreground="{DynamicResource Sub}"/>
+      </Grid>
+     </Button>
+     <Border Style="{StaticResource Rule}"/>
      <Grid Height="64">
       <TextBlock Style="{StaticResource RowIcon}" Text="&#xE785;"/>
       <StackPanel Margin="33,0,52,0" VerticalAlignment="Center">
@@ -196,6 +207,52 @@
      </Grid>
     </StackPanel>
    </Grid>
+   <Grid x:Name="SharePage" Grid.Row="1" Visibility="Collapsed">
+    <Grid.RowDefinitions><RowDefinition Height="94"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+    <Border Background="{DynamicResource Band}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="23,1,23,10">
+     <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="99"/></Grid.ColumnDefinitions>
+      <StackPanel VerticalAlignment="Center" Margin="0,0,9,0">
+       <TextBlock x:Name="LocalState" FontWeight="SemiBold" FontSize="18"/>
+       <TextBlock x:Name="LocalHint" Foreground="{DynamicResource Sub}" TextWrapping="Wrap" FontSize="12.5" LineHeight="18" Margin="0,5,0,0"/>
+      </StackPanel>
+      <Button Grid.Column="1" x:Name="LocalToggle" Content="开启保活" Padding="6,0" Height="34" VerticalAlignment="Center" ToolTip="只管理本机唤醒请求，不会接受远程连接"/>
+     </Grid>
+    </Border>
+    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="23,11,23,12">
+     <StackPanel>
+      <Grid Height="34">
+       <TextBlock VerticalAlignment="Center" Text="远控软件" FontWeight="SemiBold"/>
+       <Button x:Name="ShareWeb" Style="{StaticResource Flat}" Margin="0,0,-8,0" Foreground="{DynamicResource Accent}" HorizontalAlignment="Right">
+        <StackPanel Orientation="Horizontal"><TextBlock x:Name="WebLabel" Text="官网下载"/><TextBlock Style="{StaticResource Glyph}" FontSize="11" Margin="7,0,0,0" Text="&#xE8A7;"/></StackPanel>
+       </Button>
+      </Grid>
+      <ComboBox Name="ShareProvider" Margin="0,3,0,0" SelectedIndex="0" AutomationProperties.Name="选择远控软件">
+       <ComboBoxItem Content="AnyDesk　手机、平板、Mac 或电脑"/>
+       <ComboBoxItem Content="通用模式　已有的远控软件"/>
+       <ComboBoxItem Content="微软快速助手　Windows 电脑"/>
+      </ComboBox>
+      <TextBlock x:Name="ProviderHint" Foreground="{DynamicResource Sub}" FontSize="13" Margin="0,10,0,6" LineHeight="20" TextWrapping="Wrap"/>
+      <Grid x:Name="FileRow" Height="38">
+       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <TextBlock x:Name="ClientFile" VerticalAlignment="Center" FontSize="13" TextTrimming="CharacterEllipsis"/>
+       <Button x:Name="SelectClient" Grid.Column="1" Style="{StaticResource Flat}" Margin="3,0,-8,0" Foreground="{DynamicResource Accent}" Content="选择程序…"/>
+       <Button x:Name="UnlinkClient" Grid.Column="2" Style="{StaticResource Flat}" Margin="8,0,-8,0" ToolTip="取消关联，保留原程序" AutomationProperties.Name="取消关联"><TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="&#xE711;"/></Button>
+      </Grid>
+      <Grid Margin="0,8,0,0">
+       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <Button x:Name="StartClient" Height="36" Tag="primary" BorderThickness="0" Foreground="{DynamicResource OnAccent}" Background="{DynamicResource Accent}" Content="打开并保活"/>
+       <Button x:Name="ClientId" Height="36" Grid.Column="1" Margin="10,0,0,0" Content="显示本机 ID" ToolTip="只显示已打开的 AnyDesk 的设备 ID"/>
+      </Grid>
+      <TextBlock x:Name="ClientFeedback" FontSize="13" Foreground="{DynamicResource Accent}" TextWrapping="Wrap" LineHeight="19" Margin="0,9,0,0"/>
+      <Border Style="{StaticResource Rule}" Margin="0,16,0,15"/>
+      <TextBlock Text="断开后保留桌面" FontWeight="SemiBold"/>
+      <TextBlock Text="请关闭远控软件的「结束后锁屏」和隐私黑屏。本机屏幕会显示你的操作。只接受本人设备的连接请求。" Foreground="{DynamicResource Sub}" TextWrapping="Wrap" FontSize="13" LineHeight="20" Margin="0,6,0,0"/>
+      <TextBlock Text="请在远控软件里断开连接。停止保活只撤销唤醒请求。" Foreground="{DynamicResource Sub}" TextWrapping="Wrap" FontSize="13" LineHeight="20" Margin="0,5,0,0"/>
+      <TextBlock x:Name="IdlePolicy" Foreground="{DynamicResource Sub}" TextWrapping="Wrap" FontSize="13" LineHeight="20" Margin="0,5,0,0"/>
+     </StackPanel>
+    </ScrollViewer>
+   </Grid>
    <Grid x:Name="Records" Grid.Row="1" Margin="0" Visibility="Collapsed">
     <Grid.RowDefinitions><RowDefinition Height="57"/><RowDefinition Height="1"/><RowDefinition Height="*"/></Grid.RowDefinitions>
     <Grid Margin="16,0">
@@ -212,9 +269,14 @@
      <StackPanel.Resources><Style TargetType="TextBlock">
       <Setter Property="TextWrapping" Value="Wrap"/><Setter Property="FontSize" Value="13"/><Setter Property="Margin" Value="0,0,0,13"/><Setter Property="LineHeight" Value="21"/>
      </Style></StackPanel.Resources>
+     <TextBlock><Bold>共享本机桌面</Bold><LineBreak/>在电脑本机打开「共享本机桌面」。两端用同一种远控软件，电脑端确认连接。已在用其他远控时选「通用模式」并开启保活。远端退出后本机仍保持唤醒，直到手动停止、锁屏、切换会话或退出助手。</TextBlock>
+     <TextBlock><Bold>停止连接</Bold><LineBreak/>请在远控软件中断开。助手不会替你同意连接或修改认证方式。系统安全策略、屏保和第三方软件仍可能锁屏。</TextBlock>
+     <TextBlock><Bold>控制台权限</Bold><LineBreak/>首次开启时可能需要管理员确认一次。授权对当前账户生效，退出助手后仍保留，可在这里撤销。</TextBlock>
+     <Button x:Name="ConsolePermission" Content="检查本机权限" HorizontalAlignment="Left" Margin="0,0,0,16"/>
+     <TextBlock><Bold>已授权，仍被拒绝</Bold><LineBreak/>无需重复授权。如果是在远程桌面里首次配置，可先在电脑本机解锁同一账户，再从远程连接测试。请在「运行记录」中查看 Windows 是否确认了本机解锁。</TextBlock>
      <TextBlock><Bold>托盘图标</Bold><LineBreak/>蓝色时钟代表待命，黄色闪电代表正在保持唤醒。点 × 收进托盘，单击图标重新打开，右键可退出。</TextBlock>
      <TextBlock><Bold>交回本机</Bold><LineBreak/>开启后，刚断开的远程桌面会尝试交回本机。电脑旁的人可以操作你的账户。只在安全的地方使用。断开前按 Win + L 可保留锁屏。</TextBlock>
-     <TextBlock><Bold>适用范围</Bold><LineBreak/>仅限本次登录中由托盘观察到的、未锁屏的 Windows 远程桌面。不会处理之前断开的会话。若本机有人使用或 Windows 拒绝请求，请查看运行记录。</TextBlock>
+     <TextBlock><Bold>自动交回的适用范围</Bold><LineBreak/>仅限本次登录中由托盘观察到的、未锁屏的 Windows 远程桌面。不会处理之前断开的会话。若本机有人使用或 Windows 拒绝请求，请查看运行记录。</TextBlock>
      <TextBlock><Bold>自动保活</Bold><LineBreak/>断开后后台运行 不休眠.cmd。交回本机后继续保活，远程重连后停止。退出助手不会自动锁屏。</TextBlock>
      <TextBlock><Bold>附加脚本</Bold><LineBreak/>可选。每次断开时额外运行一次，无需为内置命令选文件。请选择不需要管理员权限或键盘输入的脚本。</TextBlock>
      <TextBlock><Bold>虚拟显示器</Bold><LineBreak/>没有实体显示器时，也可以给 Windows 添加一块屏幕。安装和移除驱动需要管理员权限。</TextBlock>

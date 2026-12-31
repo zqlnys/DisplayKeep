@@ -15,6 +15,17 @@ internal sealed class SessionCycle {
     internal bool Away;
     internal int Generation;
     internal bool ExtraStarted;
+    // When a user moves from the console into RDP, Windows transiently
+    // reports Disconnected. Don't start CMD or a hook on that transition.
+    bool leavingConsole;
+    internal void Notice(int kind) {
+        if(kind==2)leavingConsole=true;
+        else if(kind==1 || (kind>=3 && kind<=6))leavingConsole=false;
+    }
+    internal int PowerState(int state) {
+        if(state==0 || state==1)leavingConsole=false;
+        return leavingConsole && state==4 ? 0 : state;
+    }
     internal bool Read(int state) {
         if(state==4 && !Away){ Away=true; ++Generation; ExtraStarted=false; return true; }
         if((state==0 || state==1) && Away){ Away=false; ++Generation; return true; }
@@ -70,13 +81,18 @@ internal sealed class Trigger : NativeWindow,IDisposable {
     readonly int recreated=RegisterWindowMessage("TaskbarCreated");
     readonly Icon idle,active;
     readonly Action<bool,bool> show;
+    readonly Action sharePage;
     readonly Action quit;
     readonly Dispatcher dispatcher=Dispatcher.CurrentDispatcher;
     readonly DispatcherTimer pulse=new DispatcherTimer(DispatcherPriority.Normal);
     readonly SessionCycle cycle=new SessionCycle();
+    internal readonly DesktopSharing Sharing=new DesktopSharing();
     readonly EventWaitHandle owner,open,exit;
-    EventWaitHandle iconMark,wtsMark,consolePower,consoleOpen;
-    internal readonly ReturnController Return=new ReturnController(new WindowsDesktop(),App.Log,App.AutoReturn);
+    EventWaitHandle iconMark,wtsMark,consolePower,consoleOpen,readyMark;
+    internal readonly ReturnController Return=new ReturnController(new WindowsDesktop(),App.Log,App.AutoReturn,delegate {
+        var setting=ConsoleAccess.Inspect();
+        return setting==ConsoleRight.Managed || setting==ConsoleRight.Available;
+    });
     bool disposed,connectedIcon,registered,lastHeld;
     Task<int> running;
     DateTime retryAt=DateTime.MinValue, nextShell=DateTime.MinValue;
@@ -90,8 +106,8 @@ internal sealed class Trigger : NativeWindow,IDisposable {
         if(!EventWaitHandle.TryOpenExisting(App.Key+name,out e)) return false;
         using(e){e.Set();}return true;
     }
-    internal Trigger(Action<bool,bool> display,Action shutdown) {
-        show=display; quit=shutdown;
+    internal Trigger(Action<bool,bool> display,Action shutdown,Action share) {
+        show=display; quit=shutdown;sharePage=share;
         CreateHandle(new CreateParams{ Caption="DisplayKeep.Tray",Style=0,ExStyle=0x80 });
         owner=new EventWaitHandle(false,EventResetMode.ManualReset,App.Key+"owner."+Process.GetCurrentProcess().Id);
         open=new EventWaitHandle(false,EventResetMode.AutoReset,App.Key+"show");
@@ -113,6 +129,7 @@ internal sealed class Trigger : NativeWindow,IDisposable {
         }
     }
     void UpdateReturn(int notice) {
+        Sharing.Check(notice);
         bool previous=Return.PreservePower,local=Return.LocalOpen;
         try {
             bool setting=App.AutoReturn;
@@ -126,13 +143,17 @@ internal sealed class Trigger : NativeWindow,IDisposable {
         if(Return.LocalOpen && consoleOpen==null)
             consoleOpen=new EventWaitHandle(false,EventResetMode.ManualReset,App.Key+"v2.returned");
         if(!Return.LocalOpen && consoleOpen!=null){consoleOpen.Dispose();consoleOpen=null;}
+        if(Return.Ready && readyMark==null)
+            readyMark=new EventWaitHandle(false,EventResetMode.ManualReset,App.Key+"v2.ready");
+        if(!Return.Ready && readyMark!=null){readyMark.Dispose();readyMark=null;}
         if(previous!=Return.PreservePower || local!=Return.LocalOpen || notice!=0)nextShell=DateTime.MinValue;
     }
     TrayData Data(bool held) {
-        string label=Return.LocalOpen?"已交回本机 · 桌面已解锁":Return.Waiting?"正在交回本机":held?"正在保持唤醒":(Failed?"唤醒失败，正在重试":"正在监听远程桌面");
+        string label=Sharing.Active?"共享保活中 · 本机桌面":Return.LocalOpen?"已交回本机 · 桌面已解锁":Return.Waiting?"正在交回本机":held?"正在保持唤醒":(Failed?"唤醒失败，正在重试":"正在监听远程桌面");
         return new TrayData{Size=Marshal.SizeOf(typeof(TrayData)),Window=Handle,Id=1,Flags=7,Message=IconMessage,
             Image=(held?active:idle).Handle,Tip=App.Title+"  ·  "+label};
     }
+    internal void RefreshIcon(){IconUpdate(App.Held || Sharing.Active);}
     void IconUpdate(bool held) {
         var data=Data(held);
         bool ok=Shell_NotifyIcon(1,ref data) || Shell_NotifyIcon(0,ref data);
@@ -146,6 +167,8 @@ internal sealed class Trigger : NativeWindow,IDisposable {
         int action=0;
         try {
             AppendMenu(m,0,(UIntPtr)1,"打开远程显示助手(&O)");
+            AppendMenu(m,0,(UIntPtr)5,"共享本机桌面(&D)");
+            if(Sharing.Active)AppendMenu(m,0,(UIntPtr)6,"停止共享保活(&P)");
             AppendMenu(m,0,(UIntPtr)2,"运行记录(&L)");
             AppendMenu(m,0x800,UIntPtr.Zero,null);
             AppendMenu(m,Startup?8u:0u,(UIntPtr)3,"登录时启动(&S)");
@@ -161,6 +184,8 @@ internal sealed class Trigger : NativeWindow,IDisposable {
             try{Startup=!Startup;}catch(Exception e){MessageBox.Show(e.Message,App.Title);}
         }
         if(action==4)quit();
+        if(action==5)sharePage();
+        if(action==6){Sharing.Stop("从托盘停止");RefreshIcon();}
     }
     protected override void WndProc(ref Message m) {
         if (!disposed && owner!=null) {
@@ -173,9 +198,10 @@ internal sealed class Trigger : NativeWindow,IDisposable {
             }
             if(m.Msg==0x02B1 && m.LParam.ToInt32()==App.Session) {
                 int kind=m.WParam.ToInt32();
+                cycle.Notice(kind);
                 UpdateReturn(kind);
                 if(kind==3 || (kind==1 && !Return.PreservePower)) { cycle.Read(0); App.Release(); }
-                if(kind>=1 && kind<=8) {
+                if((kind>=1 && kind<=8) || kind==15) {
                     nextShell=DateTime.MinValue;
                     dispatcher.BeginInvoke(new Action(Tick));
                 }
@@ -190,7 +216,7 @@ internal sealed class Trigger : NativeWindow,IDisposable {
         DateTime now=DateTime.UtcNow;
         if(now>=nextShell) Register();
         UpdateReturn(0);
-        int state=App.PowerState(); bool held=App.Held;
+        int state=cycle.PowerState(App.PowerState()); bool held=App.Held;
         if(cycle.Read(state)) {
             attempt=0;retryAt=DateTime.MinValue;
             if(!cycle.Away)App.Release();
@@ -206,7 +232,8 @@ internal sealed class Trigger : NativeWindow,IDisposable {
         }
         if(held && !lastHeld)Since=now;
         if(state==4 && cycle.TakeExtra(held))App.StartExtra();
-        if(now>=nextShell || held!=lastHeld) IconUpdate(held);
+        bool lit=held || Sharing.Active;
+        if(now>=nextShell || lit!=lastHeld) IconUpdate(lit);
     }
     public void Dispose() {
         if(disposed)return;disposed=true;pulse.Stop();
@@ -214,7 +241,8 @@ internal sealed class Trigger : NativeWindow,IDisposable {
         var data=Data(false);Shell_NotifyIcon(2,ref data);
         if(iconMark!=null)iconMark.Dispose(); if(wtsMark!=null)wtsMark.Dispose();
         if(consoleOpen!=null)consoleOpen.Dispose();if(consolePower!=null)consolePower.Dispose();
-        owner.Dispose();App.Release();open.Dispose();exit.Dispose();
+        if(readyMark!=null)readyMark.Dispose();
+        Sharing.Dispose();owner.Dispose();App.Release();open.Dispose();exit.Dispose();
         idle.Dispose();active.Dispose();DestroyHandle();
         App.Log("已退出托盘，停止监听。");
     }

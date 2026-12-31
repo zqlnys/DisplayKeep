@@ -47,6 +47,10 @@
     <Compile Include="src\Trigger.cs" />
     <Compile Include="src\Dashboard.cs" />
     <Compile Include="src\Return.cs" />
+    <Compile Include="src\ConsoleAccess.cs" />
+    <Compile Include="src\Sharing.cs" />
+    <Compile Include="src\SharingPanel.cs" />
+    <Compile Include="src\SharingClient.cs" />
     <None Include="src\app.manifest" />
     <None Include="tools\Icons.cs" />
     <None Include="tests\*.cs" />

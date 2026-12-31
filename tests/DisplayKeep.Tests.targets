@@ -8,7 +8,7 @@
     <MakeDir Directories="$(TestOutput)" />
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(TestOutput)" />
     <!-- ReturnTests provides a non-operational App stub. It never ships in the tray executable. -->
-    <Csc Sources="src\Return.cs;tests\ReturnTests.cs" CodePage="65001" Platform="x64"
+    <Csc Sources="src\Return.cs;src\Sharing.cs;tests\ReturnTests.cs" CodePage="65001" Platform="x64"
          TargetType="exe" OutputAssembly="$(TestOutput)ReturnTests.exe"
          References="@(ReferencePath)" />
     <Csc Sources="tests\Harness.cs;tests\Proof.cs" CodePage="65001" Platform="x64"
