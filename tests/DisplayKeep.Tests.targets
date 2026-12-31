@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <TestOutput>$(IntermediateOutputPath)tests\</TestOutput>
+  </PropertyGroup>
+
+  <Target Name="CompileDisplayKeepTests" DependsOnTargets="Build">
+    <MakeDir Directories="$(TestOutput)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(TestOutput)" />
+    <!-- ReturnTests provides a non-operational App stub. It never ships in the tray executable. -->
+    <Csc Sources="src\Return.cs;tests\ReturnTests.cs" CodePage="65001" Platform="x64"
+         TargetType="exe" OutputAssembly="$(TestOutput)ReturnTests.exe"
+         References="@(ReferencePath)" />
+    <Csc Sources="tests\Harness.cs;tests\Proof.cs" CodePage="65001" Platform="x64"
+         TargetType="exe" OutputAssembly="$(TestOutput)Harness.exe"
+         References="@(ReferencePath);$(FrameworkPathOverride)\WPF\ReachFramework.dll;$(FrameworkPathOverride)\WPF\System.Printing.dll" />
+    <ItemGroup>
+      <FileWrites Include="$(TestOutput)DisplayKeep.exe;$(TestOutput)ReturnTests.exe;$(TestOutput)Harness.exe" />
+    </ItemGroup>
+  </Target>
+  <Target Name="Test" DependsOnTargets="CompileDisplayKeepTests">
+    <Exec WorkingDirectory="$(TestOutput)" Command=".\ReturnTests.exe" />
+    <Exec WorkingDirectory="$(TestOutput)" Command=".\Harness.exe --headless" />
+  </Target>
+  <Target Name="UiTest" DependsOnTargets="Test">
+    <Exec WorkingDirectory="$(TestOutput)" Command=".\Harness.exe" />
+  </Target>
+</Project>

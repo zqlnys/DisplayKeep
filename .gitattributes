@@ -1,0 +1,12 @@
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.dll binary
+*.cat binary
+*.inf binary
+build.cmd text eol=crlf
+# The app compares these embedded resources byte for byte, including line endings.
+src/*.cmd -text whitespace=cr-at-eol
+# Keep the vendor's XML whitespace, which is part of its SHA-256.
+third_party/VirtualDisplayDriver/vdd_settings.xml -text -whitespace
+third_party/VirtualDisplayDriver/LICENSE.txt -text
